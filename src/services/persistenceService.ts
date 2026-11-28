@@ -17,6 +17,7 @@ import {
   saveTaskTagToIdb,
 } from '../db/guidelinesDb';
 import { SAMPLE_COLUMNS, SAMPLE_GUIDELINES } from '../data/sampleData';
+import { authHeaders } from './authService';
 
 export interface BackendStatus {
   configured: boolean;
@@ -44,7 +45,9 @@ export function clearGuidelinesSessionCache(): void {
 export async function fetchBackendStatus(forceRefresh = false): Promise<BackendStatus> {
   if (cachedStatus && !forceRefresh) return cachedStatus;
   try {
-    const res = await fetch('/api/supabase/status');
+    const res = await fetch('/api/supabase/status', {
+      headers: authHeaders(),
+    });
     if (!res.ok) {
       cachedStatus = { configured: false, reason: 'Using browser IndexedDB.' };
       return cachedStatus;
@@ -73,7 +76,9 @@ export async function queryGuidelinesWithCache(
   if (status.configured) {
     try {
       const params = new URLSearchParams({ vertical, step });
-      const res = await fetch(`/api/supabase/guidelines?${params.toString()}`);
+      const res = await fetch(`/api/supabase/guidelines?${params.toString()}`, {
+        headers: authHeaders(),
+      });
       if (res.ok) {
         const json = (await res.json()) as { rules?: GuidelineRule[] };
         const rules = Array.isArray(json.rules) ? json.rules : [];
@@ -138,7 +143,7 @@ export async function uploadGuidelinesToSupabase(
     const batch = rules.slice(i, i + CHUNK);
     const res = await fetch('/api/supabase/guidelines/bulk', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ rows: batch }),
     });
     if (!res.ok) {
@@ -220,7 +225,9 @@ export async function loadPersistedSessionData(): Promise<{
   const status = await fetchBackendStatus();
   if (status.configured) {
     try {
-      const res = await fetch('/api/supabase/inbox');
+      const res = await fetch('/api/supabase/inbox', {
+        headers: authHeaders(),
+      });
       if (res.ok) {
         const data = (await res.json()) as {
           tasks?: Record<string, unknown>[];
@@ -283,7 +290,7 @@ export async function persistSeedBatch(
     try {
       const res = await fetch('/api/supabase/seed', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ fileName, columns, tasks, listings }),
       });
       if (res.ok) {
@@ -310,7 +317,7 @@ export async function persistListingState(product: ProductRecord): Promise<void>
   try {
     await fetch(`/api/supabase/listings/${encodeURIComponent(product.id)}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         currentValues: product.currentValues,
         savedValues: product.savedValues,
@@ -342,7 +349,7 @@ export async function persistTaskTag(taskId: string, tag: string): Promise<void>
   try {
     await fetch(`/api/supabase/tasks/${encodeURIComponent(taskId)}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ tag }),
     });
   } catch {

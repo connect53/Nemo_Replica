@@ -7,11 +7,16 @@ import {
   LogOut,
   Upload,
   UserCircle2,
+  Users,
 } from 'lucide-react';
 import {
   AUTO_ASSIGNMENT_GROUPS,
   INBOX_TAGS,
   PRIORITY_OPTIONS,
+  canUploadDataAndBatch,
+  canViewDiffReport,
+  canViewEmployeeDirectory,
+  type AuthUser,
   type InboxTask,
   type ProductRecord,
   type SeedBatchOptions,
@@ -20,14 +25,14 @@ import {
 interface InboxPageProps {
   tasks: InboxTask[];
   products: ProductRecord[];
-  traineeName: string;
-  traineeId: string;
+  currentUser: AuthUser;
   batchOptions: SeedBatchOptions;
   onApplyBatchOptions: (opts: SeedBatchOptions) => void;
   onStartTask: (task: InboxTask) => void;
   onAddTagToTasks: (taskIds: string[], tag: string) => void;
   onOpenUpload: () => void;
   onOpenDiffReport: () => void;
+  onOpenEmployeeDirectory: () => void;
   onLogout: () => void;
   actionCount: number;
 }
@@ -35,17 +40,20 @@ interface InboxPageProps {
 export const InboxPage: React.FC<InboxPageProps> = ({
   tasks,
   products,
-  traineeName,
-  traineeId,
+  currentUser,
   batchOptions,
   onApplyBatchOptions,
   onStartTask,
   onAddTagToTasks,
   onOpenUpload,
   onOpenDiffReport,
+  onOpenEmployeeDirectory,
   onLogout,
   actionCount,
 }) => {
+  const showUploadAndBatch = canUploadDataAndBatch(currentUser.role);
+  const showDiffReport = canViewDiffReport(currentUser.role);
+  const showDirectory = canViewEmployeeDirectory(currentUser.role);
   const [selectedTag, setSelectedTag] = useState<string>('None');
   const [selectedGroup, setSelectedGroup] = useState<string>('None');
   const [selectedPriority, setSelectedPriority] = useState<string>('P0');
@@ -205,34 +213,52 @@ export const InboxPage: React.FC<InboxPageProps> = ({
           </nav>
         </div>
 
-        {/* Right: Utility Buttons + Logged-in Trainee Dropdown */}
+        {/* Right: Role-Scoped Utility Buttons + Logged-in Profile Dropdown */}
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onOpenUpload}
-            className="px-2.5 py-1.5 rounded bg-white/10 hover:bg-white/20 text-blue-50 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-            title="Upload ~89k Guidelines or 2-Header Seed File"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>Upload Data</span>
-          </button>
+          {showDirectory && (
+            <button
+              type="button"
+              onClick={onOpenEmployeeDirectory}
+              className="px-2.5 py-1.5 rounded bg-white/10 hover:bg-white/20 text-blue-50 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              title="Open Employee Directory (emp_directory)"
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Employee Directory</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={onOpenDiffReport}
-            className="px-2.5 py-1.5 rounded bg-white/10 hover:bg-white/20 text-blue-50 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-            title="Open Trainer Review / Diff Report"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Diff Report</span>
-            {actionCount > 0 && (
-              <span className="font-mono-tabular text-[11px] bg-white text-[#2b4593] font-semibold px-1.5 rounded-sm">
-                {actionCount}
-              </span>
-            )}
-          </button>
+          {showUploadAndBatch && (
+            <button
+              type="button"
+              onClick={onOpenUpload}
+              className="px-2.5 py-1.5 rounded bg-white/10 hover:bg-white/20 text-blue-50 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              title="Upload ~89k Guidelines or 2-Header Seed File"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Upload Data</span>
+            </button>
+          )}
 
-          <div className="h-5 w-px bg-white/20 mx-0.5 hidden sm:block" />
+          {showDiffReport && (
+            <button
+              type="button"
+              onClick={onOpenDiffReport}
+              className="px-2.5 py-1.5 rounded bg-white/10 hover:bg-white/20 text-blue-50 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              title="Open Trainer Review / Diff Report"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Diff Report</span>
+              {actionCount > 0 && (
+                <span className="font-mono-tabular text-[11px] bg-white text-[#2b4593] font-semibold px-1.5 rounded-sm">
+                  {actionCount}
+                </span>
+              )}
+            </button>
+          )}
+
+          {(showDirectory || showUploadAndBatch || showDiffReport) && (
+            <div className="h-5 w-px bg-white/20 mx-0.5 hidden sm:block" />
+          )}
 
           <div className="relative" ref={userMenuRef}>
             <button
@@ -243,21 +269,33 @@ export const InboxPage: React.FC<InboxPageProps> = ({
               aria-haspopup="menu"
             >
               <UserCircle2 className="w-5 h-5 text-white/95 shrink-0" />
-              <span className="text-[12.5px] font-medium text-white">{traineeName}</span>
+              <div className="text-left leading-tight">
+                <div className="text-[12.5px] font-medium text-white flex items-center gap-1.5">
+                  <span>{currentUser.fullName}</span>
+                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-[2px] bg-white/20 text-white uppercase tracking-wide">
+                    {currentUser.role}
+                  </span>
+                </div>
+              </div>
               <ChevronDown className="w-3.5 h-3.5 text-blue-100" />
             </button>
 
             {userMenuOpen && (
               <div
                 role="menu"
-                className="absolute right-0 mt-1.5 w-48 bg-white rounded-[4px] border border-slate-200 shadow-lg py-1 text-slate-800 z-50"
+                className="absolute right-0 mt-1.5 w-60 bg-white rounded-[4px] border border-slate-200 shadow-lg py-1 text-slate-800 z-50"
               >
-                <div className="px-3 py-2 border-b border-slate-100">
-                  <div className="text-[12px] font-semibold text-slate-900 truncate">
-                    {traineeName}
+                <div className="px-3 py-2.5 border-b border-slate-100 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12.5px] font-semibold text-slate-900 truncate">
+                      {currentUser.fullName}
+                    </span>
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-[2px] bg-[#2b4593] text-white uppercase shrink-0">
+                      {currentUser.role}
+                    </span>
                   </div>
-                  <div className="text-[11px] font-mono-tabular text-slate-500">
-                    ID: {traineeId}
+                  <div className="text-[11px] font-mono-tabular text-slate-500 truncate">
+                    {currentUser.email}
                   </div>
                 </div>
                 <button
@@ -279,7 +317,7 @@ export const InboxPage: React.FC<InboxPageProps> = ({
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 min-h-0 p-4 flex flex-col gap-3 overflow-hidden">
+      <main className="flex-1 min-h-0 px-4 pt-4 pb-16 flex flex-col gap-3 overflow-hidden">
         {/* Top Filter Strip */}
         <section className="bg-white border border-slate-200 rounded-[4px] px-4 py-3 flex flex-wrap items-end justify-between gap-4 shrink-0 shadow-xs">
           {/* Left: Tag + ADD TAG */}
@@ -359,79 +397,81 @@ export const InboxPage: React.FC<InboxPageProps> = ({
           </div>
         </section>
 
-        {/* Quick Training Setting: Configurable Listings per Task ID */}
-        <section className="bg-white border border-slate-200 rounded-[4px] px-4 py-2 flex flex-wrap items-center justify-between gap-3 shrink-0 text-xs">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="font-semibold text-slate-700 whitespace-nowrap">
-              Listings per Task ID:
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {([3, 10, 25, 50, 'ALL'] as const).map((preset) => {
-                const isActive = batchOptions.listingsPerTask === preset;
-                return (
-                  <button
-                    key={String(preset)}
-                    type="button"
-                    onClick={() => {
-                      setCustomBatchInput(preset === 'ALL' ? '' : String(preset));
-                      onApplyBatchOptions({ ...batchOptions, listingsPerTask: preset });
-                    }}
-                    className={`px-2.5 py-1 rounded-[3px] text-[11.5px] font-medium border transition-colors cursor-pointer whitespace-nowrap ${
-                      isActive
-                        ? 'bg-[#2b4593] text-white border-[#2b4593]'
-                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                    }`}
-                  >
-                    {preset === 'ALL' ? 'All in 1 Task' : String(preset)}
-                  </button>
-                );
-              })}
+        {/* Quick Training Setting: Configurable Listings per Task ID (Hidden for Trainee role) */}
+        {showUploadAndBatch && (
+          <section className="bg-white border border-slate-200 rounded-[4px] px-4 py-2 flex flex-wrap items-center justify-between gap-3 shrink-0 text-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-semibold text-slate-700 whitespace-nowrap">
+                Listings per Task ID:
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {([3, 10, 25, 50, 'ALL'] as const).map((preset) => {
+                  const isActive = batchOptions.listingsPerTask === preset;
+                  return (
+                    <button
+                      key={String(preset)}
+                      type="button"
+                      onClick={() => {
+                        setCustomBatchInput(preset === 'ALL' ? '' : String(preset));
+                        onApplyBatchOptions({ ...batchOptions, listingsPerTask: preset });
+                      }}
+                      className={`px-2.5 py-1 rounded-[3px] text-[11.5px] font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                        isActive
+                          ? 'bg-[#2b4593] text-white border-[#2b4593]'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      {preset === 'ALL' ? 'All in 1 Task' : String(preset)}
+                    </button>
+                  );
+                })}
 
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const val = parseInt(customBatchInput, 10);
-                  if (Number.isFinite(val) && val > 0) {
-                    onApplyBatchOptions({ ...batchOptions, listingsPerTask: val });
-                  }
-                }}
-                className="flex items-center gap-1 ml-1"
-              >
-                <input
-                  type="number"
-                  min={1}
-                  max={500}
-                  value={customBatchInput}
-                  onChange={(e) => setCustomBatchInput(e.target.value)}
-                  placeholder="Custom"
-                  aria-label="Custom listings per task"
-                  className="w-[66px] h-[26px] px-2 text-[11.5px] font-mono-tabular border border-slate-300 rounded-[3px] focus:border-[#2b4593] focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  className="h-[26px] px-2.5 rounded-[3px] bg-slate-100 hover:bg-slate-200 border border-slate-300 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const val = parseInt(customBatchInput, 10);
+                    if (Number.isFinite(val) && val > 0) {
+                      onApplyBatchOptions({ ...batchOptions, listingsPerTask: val });
+                    }
+                  }}
+                  className="flex items-center gap-1 ml-1"
                 >
-                  Apply
-                </button>
-              </form>
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={customBatchInput}
+                    onChange={(e) => setCustomBatchInput(e.target.value)}
+                    placeholder="Custom"
+                    aria-label="Custom listings per task"
+                    className="w-[66px] h-[26px] px-2 text-[11.5px] font-mono-tabular border border-slate-300 rounded-[3px] focus:border-[#2b4593] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="h-[26px] px-2.5 rounded-[3px] bg-slate-100 hover:bg-slate-200 border border-slate-300 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                  >
+                    Apply
+                  </button>
+                </form>
+              </div>
             </div>
-          </div>
 
-          <label className="flex items-center gap-2 cursor-pointer select-none text-[12px] text-slate-700">
-            <input
-              type="checkbox"
-              checked={batchOptions.groupByVertical}
-              onChange={(e) =>
-                onApplyBatchOptions({
-                  ...batchOptions,
-                  groupByVertical: e.target.checked,
-                })
-              }
-              className="w-3.5 h-3.5 accent-[#2b4593] rounded cursor-pointer"
-            />
-            <span>Group batches by Vertical</span>
-          </label>
-        </section>
+            <label className="flex items-center gap-2 cursor-pointer select-none text-[12px] text-slate-700">
+              <input
+                type="checkbox"
+                checked={batchOptions.groupByVertical}
+                onChange={(e) =>
+                  onApplyBatchOptions({
+                    ...batchOptions,
+                    groupByVertical: e.target.checked,
+                  })
+                }
+                className="w-3.5 h-3.5 accent-[#2b4593] rounded cursor-pointer"
+              />
+              <span>Group batches by Vertical</span>
+            </label>
+          </section>
+        )}
 
         {/* Task Table Card */}
         <section className="flex-1 min-h-0 bg-white border border-slate-200 rounded-[4px] flex flex-col overflow-hidden shadow-xs">
@@ -674,7 +714,7 @@ export const InboxPage: React.FC<InboxPageProps> = ({
           </div>
 
           {/* Bottom-right Pagination Bar */}
-          <div className="px-4 py-2.5 border-t border-slate-200 bg-white flex items-center justify-end gap-6 text-[12px] text-slate-600 shrink-0">
+          <div className="px-5 py-3 pb-4 border-t border-slate-200 bg-white flex items-center justify-end gap-6 text-[12px] text-slate-600 shrink-0">
             <div className="flex items-center gap-2">
               <label htmlFor="inbox-rows-per-page">Rows per page:</label>
               <select

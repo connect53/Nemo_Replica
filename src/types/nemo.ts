@@ -2,6 +2,57 @@ export type ActiveQcStage = 'Step1 QC' | 'Step2 QC' | 'Edit_QC';
 export type QcTab = ActiveQcStage | 'Completed';
 export type AppScreen = 'login' | 'inbox' | 'workspace';
 
+export const USER_ROLES = [
+  'Trainee',
+  'Trainer',
+  'Manager',
+  'Team Lead',
+  'Admin',
+  'SME',
+  'QA',
+] as const;
+
+export type UserRole = (typeof USER_ROLES)[number];
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  isActive: boolean;
+}
+
+export interface EmpDirectoryRecord extends AuthUser {
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AuthBootstrapStatus {
+  bootstrapRequired: boolean;
+  supabaseConfigured: boolean;
+  envAdminConfigured: boolean;
+}
+
+export function canUploadDataAndBatch(role: UserRole): boolean {
+  return role === 'Admin' || role === 'Trainer' || role === 'Manager' || role === 'Team Lead';
+}
+
+export function canViewDiffReport(role: UserRole): boolean {
+  return role !== 'Trainee';
+}
+
+export function canViewEmployeeDirectory(role: UserRole): boolean {
+  return role !== 'Trainee';
+}
+
+export function canManageAllEmployees(role: UserRole): boolean {
+  return role === 'Admin';
+}
+
+export function canManageTraineeAccounts(role: UserRole): boolean {
+  return role === 'Admin' || role === 'Trainer';
+}
+
 export const ACTIVE_QC_STAGES: ActiveQcStage[] = ['Step1 QC', 'Step2 QC', 'Edit_QC'];
 
 export const INBOX_TAGS = [

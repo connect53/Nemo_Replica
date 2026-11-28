@@ -56,3 +56,17 @@ create table if not exists public.qc_listings (
 
 create index if not exists idx_qc_listings_task_id
   on public.qc_listings (task_id);
+
+create table if not exists public.emp_directory (
+  id uuid primary key default gen_random_uuid(),
+  email text not null unique,
+  full_name text not null default '',
+  password text not null,
+  role text not null check (role in ('Trainee', 'Trainer', 'Manager', 'Team Lead', 'Admin', 'SME', 'QA')),
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_emp_directory_email_lower
+  on public.emp_directory (lower(email));

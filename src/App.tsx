@@ -10,6 +10,7 @@ import { PopoutCellModal } from './components/PopoutCellModal';
 import { DataUploadModal } from './components/DataUploadModal';
 import { DiffReportModal } from './components/DiffReportModal';
 import { SubmitModal } from './components/SubmitModal';
+import { EmployeeDirectoryModal } from './components/EmployeeDirectoryModal';
 import {
   SAMPLE_COLUMNS,
   UNIVERSAL_BASELINE_RULES,
@@ -17,7 +18,9 @@ import {
   createSampleProducts,
 } from './data/sampleData';
 import { getGuidelinesMetadata } from './db/guidelinesDb';
+import { logoutSession, setAuthToken } from './services/authService';
 import {
+  fetchBackendStatus,
   loadPersistedSessionData,
   persistListingState,
   persistSeedBatch,
@@ -27,9 +30,13 @@ import {
   resetPersistedSessionData,
 } from './services/persistenceService';
 import {
+  canUploadDataAndBatch,
+  canViewDiffReport,
+  canViewEmployeeDirectory,
   makeFailureScopeKey,
   type ActiveQcStage,
   type AppScreen,
+  type AuthUser,
   type CellChange,
   type FailChange,
   type GuidelineRule,
@@ -103,8 +110,8 @@ export default function App() {
     groupByVertical: false,
   });
 
-  const [traineeName, setTraineeName] = useState('mayank.semwal');
-  const [traineeId, setTraineeId] = useState('TRN-104');
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [lastEmail, setLastEmail] = useState('');
 
   const [undoStack, setUndoStack] = useState<HistoryBatch[]>([]);
   const [redoStack, setRedoStack] = useState<HistoryBatch[]>([]);
@@ -126,6 +133,7 @@ export default function App() {
   const [popoutCell, setPopoutCell] = useState<PopoutCellState | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
+  const [directoryOpen, setDirectoryOpen] = useState(false);
   const [submitOpen, setSubmitOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isTabHidden, setIsTabHidden] = useState(
@@ -151,30 +159,6 @@ export default function App() {
       })
       .catch(() => {
         // Ignore IndexedDB unavailability
-      });
-
-    loadPersistedSessionData()
-      .then((session) => {
-        if (
-          session.source !== 'none' &&
-          session.columns &&
-          session.tasks &&
-          session.listings
-        ) {
-          setColumns(session.columns);
-          setInboxTasks(session.tasks);
-          setProducts(session.listings);
-          setActiveTaskId(session.tasks[0]?.id ?? null);
-          setActiveProductId(session.listings[0]?.id ?? null);
-          setSeedInfo({
-            fileName: session.fileName ?? 'Saved Workspace',
-            productCount: session.listings.length,
-            columnCount: session.columns.length,
-          });
-        }
-      })
-      .catch(() => {
-        // Keep built-in sample data
       });
   }, []);
 
@@ -977,16 +961,48 @@ export default function App() {
     showToast('Restored built-in sample dataset (earring & jeans).');
   };
 
-  const handleLogin = (username: string) => {
-    setTraineeName(username);
+  const handleLoginSuccess = (user: AuthUser, token: string) => {
+    setAuthToken(token);
+    setCurrentUser(user);
+    setLastEmail(user.email);
     setScreen('inbox');
-    showToast(`Signed in as ${username}.`);
+    showToast(`Signed in as ${user.fullName} (${user.role}).`);
+
+    void fetchBackendStatus(true).then(() =>
+      loadPersistedSessionData()
+        .then((session) => {
+          if (
+            session.source !== 'none' &&
+            session.columns &&
+            session.tasks &&
+            session.listings
+          ) {
+            setColumns(session.columns);
+            setInboxTasks(session.tasks);
+            setProducts(session.listings);
+            setActiveTaskId(session.tasks[0]?.id ?? null);
+            setActiveProductId(session.listings[0]?.id ?? null);
+            setSeedInfo({
+              fileName: session.fileName ?? 'Saved Workspace',
+              productCount: session.listings.length,
+              columnCount: session.columns.length,
+            });
+          }
+        })
+        .catch(() => {
+          // Keep built-in sample data
+        })
+    );
   };
 
   const handleLogout = () => {
     flushDirtyListings();
+    void logoutSession();
+    setAuthToken(null);
+    setCurrentUser(null);
     setUploadOpen(false);
     setDiffOpen(false);
+    setDirectoryOpen(false);
     setSubmitOpen(false);
     setImagePreview(null);
     setPopoutCell(null);
@@ -1064,22 +1080,44 @@ export default function App() {
       ? Boolean(popoutProduct.failuresByScope[popoutScopeKey]?.[popoutCell.column.key])
       : false;
 
+  const openUploadIfAllowed = () => {
+    if (currentUser && canUploadDataAndBatch(currentUser.role)) {
+      setUploadOpen(true);
+    }
+  };
+
+  const openDiffIfAllowed = () => {
+    if (currentUser && canViewDiffReport(currentUser.role)) {
+      setDiffOpen(true);
+    }
+  };
+
+  const openDirectoryIfAllowed = () => {
+    if (currentUser && canViewEmployeeDirectory(currentUser.role)) {
+      setDirectoryOpen(true);
+    }
+  };
+
   return (
     <>
-      {screen === 'login' ? (
-        <LoginScreen initialUsername={traineeName} onLogin={handleLogin} />
+      {screen === 'login' || !currentUser ? (
+        <LoginScreen initialEmail={lastEmail} onLoginSuccess={handleLoginSuccess} />
       ) : screen === 'inbox' ? (
         <InboxPage
           tasks={inboxTasks}
           products={products}
-          traineeName={traineeName}
-          traineeId={traineeId}
+          currentUser={currentUser}
           batchOptions={batchOptions}
-          onApplyBatchOptions={handleApplyBatchOptions}
+          onApplyBatchOptions={(nextOpts) => {
+            if (canUploadDataAndBatch(currentUser.role)) {
+              handleApplyBatchOptions(nextOpts);
+            }
+          }}
           onStartTask={handleStartTask}
           onAddTagToTasks={handleAddTagToTasks}
-          onOpenUpload={() => setUploadOpen(true)}
-          onOpenDiffReport={() => setDiffOpen(true)}
+          onOpenUpload={openUploadIfAllowed}
+          onOpenDiffReport={openDiffIfAllowed}
+          onOpenEmployeeDirectory={openDirectoryIfAllowed}
           onLogout={handleLogout}
           actionCount={totalActionCount}
         />
@@ -1101,14 +1139,10 @@ export default function App() {
             }}
             activeCount={activeCount}
             completedCount={completedCount}
-            traineeName={traineeName}
-            traineeId={traineeId}
-            onUpdateTrainee={(name, id) => {
-              setTraineeName(name);
-              setTraineeId(id);
-            }}
-            onOpenUpload={() => setUploadOpen(true)}
-            onOpenDiffReport={() => setDiffOpen(true)}
+            currentUser={currentUser}
+            onOpenUpload={openUploadIfAllowed}
+            onOpenDiffReport={openDiffIfAllowed}
+            onOpenEmployeeDirectory={openDirectoryIfAllowed}
             onBackToInbox={handleBackToInbox}
             onLogout={handleLogout}
             actionCount={totalActionCount}
@@ -1117,7 +1151,7 @@ export default function App() {
           />
 
           {/* Main Split Workspace */}
-          <main className="flex-1 min-h-0 p-3 flex flex-col lg:flex-row gap-3 overflow-hidden">
+          <main className="flex-1 min-h-0 px-3 pt-3 pb-16 flex flex-col lg:flex-row gap-3 overflow-hidden">
             <LeftSidebar
               activeProduct={activeProduct}
               sessionStage={sessionStage}
@@ -1225,33 +1259,45 @@ export default function App() {
         </div>
       )}
 
-      {/* Shared Session Modals (accessible from both INBOX and QC Workspace) */}
-      <DataUploadModal
-        open={uploadOpen}
-        onClose={() => setUploadOpen(false)}
-        guidelinesMeta={guidelinesMeta}
-        onGuidelinesUpdated={setGuidelinesMeta}
-        onSeedLoaded={handleSeedLoaded}
-        onResetSampleData={handleResetSampleData}
-        seedInfo={seedInfo}
-        batchOptions={batchOptions}
-        onChangeBatchOptions={setBatchOptions}
-      />
+      {/* Role-Gated Session Modals */}
+      {currentUser && canUploadDataAndBatch(currentUser.role) && (
+        <DataUploadModal
+          open={uploadOpen}
+          onClose={() => setUploadOpen(false)}
+          guidelinesMeta={guidelinesMeta}
+          onGuidelinesUpdated={setGuidelinesMeta}
+          onSeedLoaded={handleSeedLoaded}
+          onResetSampleData={handleResetSampleData}
+          seedInfo={seedInfo}
+          batchOptions={batchOptions}
+          onChangeBatchOptions={setBatchOptions}
+        />
+      )}
 
-      <DiffReportModal
-        open={diffOpen}
-        onClose={() => setDiffOpen(false)}
-        products={products}
-        columns={columns}
-        sessionStage={sessionStage}
-        traineeName={traineeName}
-        traineeId={traineeId}
-      />
+      {currentUser && canViewDiffReport(currentUser.role) && (
+        <DiffReportModal
+          open={diffOpen}
+          onClose={() => setDiffOpen(false)}
+          products={products}
+          columns={columns}
+          sessionStage={sessionStage}
+          traineeName={currentUser.fullName}
+          traineeId={currentUser.email}
+        />
+      )}
+
+      {currentUser && canViewEmployeeDirectory(currentUser.role) && (
+        <EmployeeDirectoryModal
+          open={directoryOpen}
+          onClose={() => setDirectoryOpen(false)}
+          currentUser={currentUser}
+        />
+      )}
 
       {toastMessage && (
         <div
           role="status"
-          className="fixed bottom-16 right-5 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded shadow-lg border border-slate-700"
+          className="fixed bottom-24 right-5 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded shadow-lg border border-slate-700"
         >
           {toastMessage}
         </div>

@@ -107,7 +107,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       </section>
 
       {/* Bottom Card: Rules List (Grey = unvisited, Green = visited, Red = active fail or ML pre-flag) */}
-      <section className="bg-white border border-slate-300/90 rounded-[2px] shadow-[0_1px_3px_rgba(0,0,0,0.08)] flex flex-col flex-1 min-h-[260px] overflow-hidden">
+      <section className="bg-white border border-slate-300/90 rounded-[2px] shadow-[0_1px_3px_rgba(0,0,0,0.08)] flex flex-col flex-1 min-h-[180px] overflow-hidden">
         <div className="px-3.5 py-2.5 border-b border-slate-200 flex items-center justify-between bg-white shrink-0">
           <h2 className="text-[13px] font-medium text-slate-600">Rules</h2>
           <span className="font-mono-tabular text-[11px] text-slate-400">

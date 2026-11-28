@@ -663,7 +663,7 @@ export const QcGrid: React.FC<QcGridProps> = ({
       </div>
 
       {/* Full Bottom Action Bar: PASS ALL / FAIL ALL (left) + CANCEL / SHOW ORIGINAL / RESET / SAVE / Submit (right) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5 shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5 pb-4 shrink-0">
         {/* Left: PASS ALL & FAIL ALL */}
         <div className="flex items-center gap-2.5">
           <button
