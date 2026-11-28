@@ -1,0 +1,6 @@
+{
+  "name": "Nemo — Flipkart Catalogue QC Training Simulator",
+  "description": "Practice workbench replicating the Nemo catalogue QC tool with step workflows, attribute color coding, ~89k IndexedDB guideline lookup, two-header seed upload, and trainer diff reporting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
