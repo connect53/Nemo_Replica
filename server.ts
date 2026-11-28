@@ -70,6 +70,11 @@ interface AuthenticatedRequest extends Request {
 const SESSION_SIGNING_KEY =
   (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
 
+const DEFAULT_ADMIN_ID = '00000000-0000-4000-8000-000000000001';
+const DEFAULT_ADMIN_EMAIL = 'mayank.semwal@bergtechnologies.co.in';
+const DEFAULT_ADMIN_NAME = 'Mayank Semwal';
+const DEFAULT_ADMIN_PASSWORD = 'Password@123';
+
 const revokedTokenIds = new Set<string>();
 const fallbackDirectory = new Map<string, StoredEmpUser>(); // keyed by lowercase email
 
@@ -121,6 +126,16 @@ function hashPassword(plain: string): string {
   const derived = crypto.scryptSync(plain, salt, 64).toString('hex');
   return `scrypt$${salt}$${derived}`;
 }
+
+fallbackDirectory.set(DEFAULT_ADMIN_EMAIL, {
+  id: DEFAULT_ADMIN_ID,
+  email: DEFAULT_ADMIN_EMAIL,
+  fullName: DEFAULT_ADMIN_NAME,
+  passwordHash: hashPassword(DEFAULT_ADMIN_PASSWORD),
+  role: 'Admin',
+  isActive: true,
+  createdAt: new Date().toISOString(),
+});
 
 function timingSafeStringMatch(a: string, b: string): boolean {
   const hashA = crypto.createHash('sha256').update(a).digest();
@@ -215,7 +230,7 @@ function extractBearerToken(req: Request): string | null {
 function getEnvAdminConfig(): { email: string; passcode: string } | null {
   const passcode = (process.env.NEMO_ADMIN_PASSCODE || '').trim();
   if (!passcode) return null;
-  const email = (process.env.NEMO_ADMIN_EMAIL || 'admin@nemo.local').trim().toLowerCase();
+  const email = (process.env.NEMO_ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL).trim().toLowerCase();
   return { email, passcode };
 }
 
@@ -298,23 +313,59 @@ function getSupabaseClient(): { client: SupabaseClient | null; status: SupabaseC
   return { client: cachedClient, status: cfg };
 }
 
-async function hasAnyActiveAdmin(): Promise<boolean> {
-  const { client } = getSupabaseClient();
-  if (client) {
-    const { data, error } = await client
+async function seedDefaultAdminSilently(): Promise<void> {
+  try {
+    const { client } = getSupabaseClient();
+    if (!client) return;
+
+    const { data: existing, error: selErr } = await client
       .from('emp_directory')
       .select('id')
-      .eq('role', 'Admin')
-      .eq('is_active', true)
-      .limit(1);
-    if (!error) {
-      return Array.isArray(data) && data.length > 0;
+      .ilike('email', DEFAULT_ADMIN_EMAIL)
+      .limit(1)
+      .maybeSingle();
+
+    if (selErr || existing) return;
+
+    const passwordHash = hashPassword(DEFAULT_ADMIN_PASSWORD);
+    let { error } = await client.from('emp_directory').insert({
+      email: DEFAULT_ADMIN_EMAIL,
+      full_name: DEFAULT_ADMIN_NAME,
+      password: passwordHash,
+      role: 'Admin',
+      is_active: true,
+    });
+
+    if (error && isMissingColumnError(error, 'full_name')) {
+      const retry = await client.from('emp_directory').insert({
+        email: DEFAULT_ADMIN_EMAIL,
+        password: passwordHash,
+        role: 'Admin',
+        is_active: true,
+      });
+      error = retry.error;
     }
+
+    if (error && isMissingColumnError(error, 'password')) {
+      let retryHash = await client.from('emp_directory').insert({
+        email: DEFAULT_ADMIN_EMAIL,
+        full_name: DEFAULT_ADMIN_NAME,
+        password_hash: passwordHash,
+        role: 'Admin',
+        is_active: true,
+      });
+      if (retryHash.error && isMissingColumnError(retryHash.error, 'full_name')) {
+        await client.from('emp_directory').insert({
+          email: DEFAULT_ADMIN_EMAIL,
+          password_hash: passwordHash,
+          role: 'Admin',
+          is_active: true,
+        });
+      }
+    }
+  } catch {
+    // Never block login or surface errors on silent background seed
   }
-  for (const user of fallbackDirectory.values()) {
-    if (user.role === 'Admin' && user.isActive) return true;
-  }
-  return false;
 }
 
 async function findEmpByEmail(email: string): Promise<{
@@ -324,31 +375,22 @@ async function findEmpByEmail(email: string): Promise<{
   const cleanEmail = email.trim().toLowerCase();
   const { client } = getSupabaseClient();
   if (client) {
-    let { data, error } = await client
+    // Select '*' on the server only so both `password` / `password_hash` and optional `full_name` work seamlessly.
+    const { data, error } = await client
       .from('emp_directory')
-      .select('id, email, full_name, password, role, is_active, created_at')
+      .select('*')
       .ilike('email', cleanEmail)
       .limit(1)
       .maybeSingle();
 
-    if (error && isMissingColumnError(error, 'full_name')) {
-      const retry = await client
-        .from('emp_directory')
-        .select('id, email, password, role, is_active, created_at')
-        .ilike('email', cleanEmail)
-        .limit(1)
-        .maybeSingle();
-      data = retry.data as typeof data;
-      error = retry.error;
-    }
-
     if (!error) {
       if (!data) return { user: null, source: 'supabase' };
-      const pub = toPublicUser(data as Record<string, unknown>);
+      const rec = data as Record<string, unknown>;
+      const pub = toPublicUser(rec);
       return {
         user: {
           ...pub,
-          passwordHash: String((data as Record<string, unknown>).password ?? ''),
+          passwordHash: String(rec.password ?? rec.password_hash ?? ''),
         },
         source: 'supabase',
       };
@@ -485,103 +527,13 @@ async function startServer() {
   // AUTH & EMP_DIRECTORY ROUTES
   // ==========================================
 
-  app.get('/api/auth/status', async (_req: Request, res: Response) => {
+  app.get('/api/auth/status', (_req: Request, res: Response) => {
     const { status } = getSupabaseClient();
     const envAdmin = getEnvAdminConfig();
-    const adminExists = await hasAnyActiveAdmin();
     res.json({
-      bootstrapRequired: !envAdmin && !adminExists,
       supabaseConfigured: status.configured,
       envAdminConfigured: Boolean(envAdmin),
     });
-  });
-
-  app.post('/api/auth/bootstrap-admin', async (req: Request, res: Response) => {
-    const envAdmin = getEnvAdminConfig();
-    const adminExists = await hasAnyActiveAdmin();
-    if (envAdmin || adminExists) {
-      res.status(403).json({
-        error: 'An Admin account is already configured. Please sign in with Email ID and Password.',
-      });
-      return;
-    }
-
-    const email = normalizeEmail(req.body?.email);
-    const fullName =
-      typeof req.body?.fullName === 'string' ? req.body.fullName.trim().slice(0, 120) : '';
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
-
-    if (!isValidEmail(email)) {
-      res.status(400).json({ error: 'Please enter a valid Admin Email ID.' });
-      return;
-    }
-    if (!fullName) {
-      res.status(400).json({ error: 'Please enter the Admin full name.' });
-      return;
-    }
-    if (password.length < 6 || password.length > 128) {
-      res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
-      return;
-    }
-
-    const passwordHash = hashPassword(password);
-    const now = new Date().toISOString();
-    const { client } = getSupabaseClient();
-
-    if (client) {
-      let { data, error } = await client
-        .from('emp_directory')
-        .insert({
-          email,
-          full_name: fullName,
-          password: passwordHash,
-          role: 'Admin',
-          is_active: true,
-        })
-        .select('id, email, full_name, role, is_active, created_at')
-        .single();
-
-      if (error && isMissingColumnError(error, 'full_name')) {
-        const retry = await client
-          .from('emp_directory')
-          .insert({
-            email,
-            password: passwordHash,
-            role: 'Admin',
-            is_active: true,
-          })
-          .select('id, email, role, is_active, created_at')
-          .single();
-        data = retry.data as typeof data;
-        error = retry.error;
-      }
-
-      if (!error && data) {
-        const user = toPublicUser({ ...(data as Record<string, unknown>), fullName });
-        const token = signAuthToken(user);
-        res.json({ token, user });
-        return;
-      }
-      if (error && !error.message.toLowerCase().includes('relation')) {
-        res.status(400).json({ error: error.message });
-        return;
-      }
-    }
-
-    const stored: StoredEmpUser = {
-      id: crypto.randomUUID(),
-      email,
-      fullName,
-      passwordHash,
-      role: 'Admin',
-      isActive: true,
-      createdAt: now,
-      updatedAt: now,
-    };
-    fallbackDirectory.set(email, stored);
-    const user = toPublicUser(stored);
-    const token = signAuthToken(user);
-    res.json({ token, user });
   });
 
   app.post('/api/auth/login', async (req: Request, res: Response) => {
@@ -613,12 +565,38 @@ async function startServer() {
     }
 
     const { user, source } = await findEmpByEmail(email);
+
+    // If no matching row exists yet in emp_directory (e.g. empty table), allow default Admin login
+    // and silently seed the default Admin row in the background without blocking login.
     if (!user) {
+      if (
+        email === DEFAULT_ADMIN_EMAIL &&
+        timingSafeStringMatch(password, DEFAULT_ADMIN_PASSWORD)
+      ) {
+        const fallbackAdmin = fallbackDirectory.get(DEFAULT_ADMIN_EMAIL)!;
+        const publicAdmin = toPublicUser(fallbackAdmin);
+        const token = signAuthToken(publicAdmin);
+        void seedDefaultAdminSilently();
+        res.json({ token, user: publicAdmin });
+        return;
+      }
       res.status(401).json({ error: 'Invalid Email ID or Password.' });
       return;
     }
+
     if (!user.isActive) {
       res.status(403).json({ error: 'This account is inactive. Contact an Admin.' });
+      return;
+    }
+
+    if (
+      !user.passwordHash &&
+      email === DEFAULT_ADMIN_EMAIL &&
+      timingSafeStringMatch(password, DEFAULT_ADMIN_PASSWORD)
+    ) {
+      const publicUser = toPublicUser(user);
+      const token = signAuthToken(publicUser);
+      res.json({ token, user: publicUser });
       return;
     }
 
@@ -633,10 +611,20 @@ async function startServer() {
       if (source === 'supabase') {
         const { client } = getSupabaseClient();
         if (client) {
-          await client
-            .from('emp_directory')
-            .update({ password: upgradedHash })
-            .eq('id', user.id);
+          try {
+            const { error: updErr } = await client
+              .from('emp_directory')
+              .update({ password: upgradedHash })
+              .eq('id', user.id);
+            if (updErr && isMissingColumnError(updErr, 'password')) {
+              await client
+                .from('emp_directory')
+                .update({ password_hash: upgradedHash })
+                .eq('id', user.id);
+            }
+          } catch {
+            // Non-blocking password rehash
+          }
         }
       } else {
         user.passwordHash = upgradedHash;
@@ -683,8 +671,12 @@ async function startServer() {
         }
 
         if (!error && data) {
+          const users = data.map((r) => toPublicUser(r as Record<string, unknown>));
+          if (users.length === 0 && fallbackDirectory.has(DEFAULT_ADMIN_EMAIL)) {
+            users.push(toPublicUser(fallbackDirectory.get(DEFAULT_ADMIN_EMAIL)!));
+          }
           res.json({
-            users: data.map((r) => toPublicUser(r as Record<string, unknown>)),
+            users,
             source: 'supabase',
           });
           return;
@@ -755,28 +747,43 @@ async function startServer() {
           return;
         }
 
+        const insertRow: Record<string, unknown> = {
+          email,
+          full_name: fullName,
+          password: passwordHash,
+          role,
+          is_active: isActive,
+        };
+        let includeFullName = true;
         let { data, error } = await client
           .from('emp_directory')
-          .insert({
-            email,
-            full_name: fullName,
-            password: passwordHash,
-            role,
-            is_active: isActive,
-          })
+          .insert(insertRow)
           .select('id, email, full_name, role, is_active, created_at')
           .single();
 
         if (error && isMissingColumnError(error, 'full_name')) {
+          includeFullName = false;
+          delete insertRow.full_name;
           const retry = await client
             .from('emp_directory')
-            .insert({
-              email,
-              password: passwordHash,
-              role,
-              is_active: isActive,
-            })
+            .insert(insertRow)
             .select('id, email, role, is_active, created_at')
+            .single();
+          data = retry.data as typeof data;
+          error = retry.error;
+        }
+
+        if (error && isMissingColumnError(error, 'password')) {
+          delete insertRow.password;
+          insertRow.password_hash = passwordHash;
+          const retry = await client
+            .from('emp_directory')
+            .insert(insertRow)
+            .select(
+              includeFullName
+                ? 'id, email, full_name, role, is_active, created_at'
+                : 'id, email, role, is_active, created_at'
+            )
             .single();
           data = retry.data as typeof data;
           error = retry.error;
@@ -894,6 +901,7 @@ async function startServer() {
             return;
           }
 
+          let includeFullNameSelect = true;
           let { data: updated, error: updErr } = await client
             .from('emp_directory')
             .update(updates)
@@ -902,9 +910,9 @@ async function startServer() {
             .single();
 
           if (updErr && isMissingColumnError(updErr, 'full_name')) {
-            const safeUpdates = { ...updates };
-            delete safeUpdates.full_name;
-            if (Object.keys(safeUpdates).length === 0) {
+            includeFullNameSelect = false;
+            delete updates.full_name;
+            if (Object.keys(updates).length === 0) {
               res.json({
                 user: toPublicUser({
                   ...(existing as Record<string, unknown>),
@@ -915,9 +923,26 @@ async function startServer() {
             }
             const retry = await client
               .from('emp_directory')
-              .update(safeUpdates)
+              .update(updates)
               .eq('id', targetId)
               .select('id, email, role, is_active, created_at')
+              .single();
+            updated = retry.data as typeof updated;
+            updErr = retry.error;
+          }
+
+          if (updErr && isMissingColumnError(updErr, 'password') && 'password' in updates) {
+            updates.password_hash = updates.password;
+            delete updates.password;
+            const retry = await client
+              .from('emp_directory')
+              .update(updates)
+              .eq('id', targetId)
+              .select(
+                includeFullNameSelect
+                  ? 'id, email, full_name, role, is_active, created_at'
+                  : 'id, email, role, is_active, created_at'
+              )
               .single();
             updated = retry.data as typeof updated;
             updErr = retry.error;

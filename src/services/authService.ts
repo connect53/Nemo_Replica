@@ -1,5 +1,4 @@
 import type {
-  AuthBootstrapStatus,
   AuthUser,
   EmpDirectoryRecord,
   UserRole,
@@ -29,35 +28,6 @@ async function parseJsonSafe<T>(res: Response): Promise<T & { error?: string }> 
   } catch {
     return {} as T & { error?: string };
   }
-}
-
-export async function fetchAuthStatus(): Promise<AuthBootstrapStatus> {
-  const res = await fetch('/api/auth/status');
-  if (!res.ok) {
-    return {
-      bootstrapRequired: true,
-      supabaseConfigured: false,
-      envAdminConfigured: false,
-    };
-  }
-  return (await res.json()) as AuthBootstrapStatus;
-}
-
-export async function bootstrapAdminAccount(params: {
-  email: string;
-  fullName: string;
-  password: string;
-}): Promise<{ token: string; user: AuthUser }> {
-  const res = await fetch('/api/auth/bootstrap-admin', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-  const data = await parseJsonSafe<{ token: string; user: AuthUser }>(res);
-  if (!res.ok || !data.token || !data.user) {
-    throw new Error(data.error || 'Failed to initialize Admin account.');
-  }
-  return { token: data.token, user: data.user };
 }
 
 export async function loginWithEmailPassword(

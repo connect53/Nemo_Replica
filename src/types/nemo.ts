@@ -27,12 +27,6 @@ export interface EmpDirectoryRecord extends AuthUser {
   updatedAt?: string;
 }
 
-export interface AuthBootstrapStatus {
-  bootstrapRequired: boolean;
-  supabaseConfigured: boolean;
-  envAdminConfigured: boolean;
-}
-
 export function canUploadDataAndBatch(role: UserRole): boolean {
   return role === 'Admin' || role === 'Trainer' || role === 'Manager' || role === 'Team Lead';
 }
